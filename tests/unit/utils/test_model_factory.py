@@ -28,6 +28,25 @@ class TestGetProvider:
         monkeypatch.setenv("OLLAMA_MODEL", "llama3")
         assert get_provider() == "ollama"
 
+    def test_returns_openai_when_llm_provider_openai(self, monkeypatch):
+        monkeypatch.setenv("LLM_PROVIDER", "openai")
+        assert get_provider() == "openai"
+
+    def test_llm_provider_overrides_ollama_autodetect(self, monkeypatch):
+        monkeypatch.setenv("OLLAMA_MODEL", "llama3")
+        monkeypatch.setenv("LLM_PROVIDER", "openai")
+        assert get_provider() == "openai"
+
+    @pytest.mark.parametrize("provider", ["bedrock", "ollama"])
+    def test_llm_provider_explicit_values(self, monkeypatch, provider):
+        monkeypatch.setenv("LLM_PROVIDER", provider)
+        assert get_provider() == provider
+
+    def test_unknown_llm_provider_rejected(self, monkeypatch):
+        monkeypatch.setenv("LLM_PROVIDER", "nope")
+        with pytest.raises(ValueError, match="Unsupported LLM_PROVIDER"):
+            get_provider()
+
 
 class TestCreateModelBedrock:
     """Tests for Bedrock model creation."""
@@ -228,6 +247,96 @@ class TestCreateModelOllama:
         )
 
 
+class TestCreateModelOpenAI:
+    """Tests for OpenAI-compatible model creation."""
+
+    @pytest.fixture(autouse=True)
+    def _use_openai(self, monkeypatch):
+        monkeypatch.setenv("LLM_PROVIDER", "openai")
+        monkeypatch.setenv("OPENAI_BASE_URL", "https://llm.example.com/v1")
+        monkeypatch.setenv("OPENAI_MODEL", "gpt-big")
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+        monkeypatch.delenv("OPENAI_SMALL_MODEL", raising=False)
+
+    @patch("strands.models.openai.OpenAIModel.__init__", return_value=None)
+    def test_creates_default_openai_model(self, mock_init):
+        create_model()
+
+        mock_init.assert_called_once_with(
+            client_args={
+                "base_url": "https://llm.example.com/v1",
+                "api_key": "sk-test",
+            },
+            model_id="gpt-big",
+        )
+
+    @patch("strands.models.openai.OpenAIModel.__init__", return_value=None)
+    def test_creates_small_openai_model_fallback(self, mock_init):
+        """Small tier falls back to OPENAI_MODEL when OPENAI_SMALL_MODEL is not set."""
+        create_model(tier="small")
+
+        assert mock_init.call_args[1]["model_id"] == "gpt-big"
+
+    @patch("strands.models.openai.OpenAIModel.__init__", return_value=None)
+    def test_creates_small_openai_model_explicit(self, mock_init, monkeypatch):
+        monkeypatch.setenv("OPENAI_SMALL_MODEL", "gpt-small")
+
+        create_model(tier="small")
+
+        assert mock_init.call_args[1]["model_id"] == "gpt-small"
+
+    @patch("strands.models.openai.OpenAIModel.__init__", return_value=None)
+    def test_uses_custom_base_url(self, mock_init, monkeypatch):
+        monkeypatch.setenv("OPENAI_BASE_URL", "http://internal:8000/v1")
+
+        create_model()
+
+        assert mock_init.call_args[1]["client_args"]["base_url"] == (
+            "http://internal:8000/v1"
+        )
+
+    @pytest.mark.parametrize(
+        "missing", ["OPENAI_BASE_URL", "OPENAI_MODEL", "OPENAI_API_KEY"]
+    )
+    def test_missing_required_config_raises(self, monkeypatch, missing):
+        monkeypatch.delenv(missing)
+
+        with pytest.raises(ValueError, match=missing):
+            create_model()
+
+    async def test_sends_bearer_api_key(self, httpx_mock):
+        httpx_mock.add_response(content=b"data: [DONE]\n\n")
+
+        model = create_model()
+        async for _ in model.stream([{"role": "user", "content": [{"text": "hi"}]}]):
+            pass
+
+        request = httpx_mock.get_requests()[0]
+        assert str(request.url) == "https://llm.example.com/v1/chat/completions"
+        assert request.headers["authorization"] == "Bearer sk-test"
+
+    @patch("strands.models.ollama.OllamaModel.__init__", return_value=None)
+    def test_explicit_ollama_provider_still_works(self, mock_init, monkeypatch):
+        monkeypatch.setenv("LLM_PROVIDER", "ollama")
+        monkeypatch.setenv("OLLAMA_MODEL", "llama3")
+
+        create_model()
+
+        assert mock_init.call_args[1]["model_id"] == "llama3"
+
+    @patch("strands.models.bedrock.BedrockModel.__init__", return_value=None)
+    @patch("boto3.Session")
+    def test_explicit_bedrock_provider_still_works(
+        self, mock_session_cls, mock_init, monkeypatch
+    ):
+        monkeypatch.setenv("LLM_PROVIDER", "bedrock")
+        monkeypatch.setenv("BEDROCK_MODEL", "arn:model:main")
+
+        create_model()
+
+        assert mock_init.call_args[1]["model_id"] == "arn:model:main"
+
+
 # --- additional coverage tests (merged) ---
 # SPDX-License-Identifier: Apache-2.0
 #
@@ -253,6 +362,7 @@ def clean_env(monkeypatch):
         "BEDROCK_INFERENCE_PROFILE_ARN",
         "BEDROCK_HAIKU_INFERENCE_PROFILE_ARN",
         "LLM_TEMPERATURE",
+        "LLM_PROVIDER",
     ):
         monkeypatch.delenv(var, raising=False)
     return monkeypatch
