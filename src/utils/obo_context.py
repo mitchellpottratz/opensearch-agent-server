@@ -40,13 +40,31 @@ Usage::
 from __future__ import annotations
 
 import threading
-from collections.abc import Generator
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 import httpx
 
 from utils.logging_helpers import get_logger, log_debug_event
 
 logger = get_logger(__name__)
+
+
+# The token of the request that is creating an agent. Agent factories connect to the MCP server
+# (which needs the token) before the orchestrator can call ``set_token()`` on the agent they return,
+# so a new ``OboAuth`` starts from this value.
+_creation_token: ContextVar[str | None] = ContextVar("obo_creation_token", default=None)
+
+
+@contextmanager
+def token_for_agent_creation(token: str | None) -> Iterator[None]:
+    """Make *token* the initial token of every ``OboAuth`` created inside the block."""
+    reset = _creation_token.set(token)
+    try:
+        yield
+    finally:
+        _creation_token.reset(reset)
 
 
 class OboAuth(httpx.Auth):
@@ -59,7 +77,7 @@ class OboAuth(httpx.Auth):
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._token: str | None = None
+        self._token: str | None = _creation_token.get()
 
     def set_token(self, token: str | None) -> None:
         """Set the OBO token.  Called by the orchestrator before each run."""

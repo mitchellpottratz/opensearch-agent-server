@@ -103,6 +103,13 @@ AG_UI_CORS_ORIGINS=http://localhost:5601
 # OLLAMA_MODEL=llama3
 # OLLAMA_SMALL_MODEL=llama3
 
+# Option 3: OpenAI-compatible endpoint
+# LLM_PROVIDER=openai
+# OPENAI_BASE_URL=https://llm.example.com/v1
+# OPENAI_MODEL=your-model
+# OPENAI_SMALL_MODEL=your-small-model   # optional, defaults to OPENAI_MODEL
+# OPENAI_API_KEY=sk-...
+
 # Logging
 AG_UI_LOG_FORMAT=human
 AG_UI_LOG_LEVEL=INFO
@@ -114,6 +121,21 @@ AG_UI_LOG_LEVEL=INFO
 # if you still want those skills loaded.
 # AG_UI_SKILL_PATHS=/path/to/skills-a:/path/to/skills-b
 ```
+
+### OpenAI-compatible LLM endpoints
+
+Set `LLM_PROVIDER=openai` to use any OpenAI-compatible API (via the Strands `OpenAIModel`). `LLM_PROVIDER` also accepts `bedrock` and `ollama`; when unset, the provider is auto-detected as before (`OLLAMA_MODEL` set → Ollama, otherwise Bedrock).
+
+| Variable | Description |
+|----------|-------------|
+| `OPENAI_BASE_URL` | Required. Endpoint, e.g. `https://llm.example.com/v1` |
+| `OPENAI_MODEL` | Required. Default model |
+| `OPENAI_SMALL_MODEL` | Optional. Smaller model for lightweight agents; falls back to `OPENAI_MODEL` |
+| `OPENAI_API_KEY` | Required. API key |
+
+Startup fails with a clear error if required configuration is missing.
+
+A `Dockerfile` is provided: `docker build -t opensearch-agent-server .`
 
 ### Loading additional skills
 
@@ -429,6 +451,7 @@ Returns the status of a specific run.
 
 - **AWS Bedrock**: Ensure AWS credentials are configured
 - **Ollama**: Verify Ollama is running: `ollama list`
+- **OpenAI-compatible**: Verify `OPENAI_BASE_URL`, the model name and `OPENAI_API_KEY`
 
 ### Port Conflicts
 
