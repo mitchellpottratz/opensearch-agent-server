@@ -18,6 +18,7 @@ import httpx
 from mcp.client.streamable_http import streamable_http_client
 from strands import Agent, AgentSkills, Skill
 from strands.tools.mcp import MCPClient
+from strands.vended_plugins.context_offloader import ContextOffloader
 
 from agents.context_management import (
     context_management_plugins,
@@ -158,8 +159,12 @@ def create_default_agent(
     # with no public attr, so the wrapper's getattr-based kwarg copy misses them).
     # Without this, the AgentSkills @hook that injects <available_skills> never fires —
     # the skills tool is registered but the LLM never sees what skills exist.
+    # The ContextOffloader is excluded: apply_context_management attaches a fresh one
+    # (own storage) to each per-thread agent, and forwarding it too would register it twice.
     if plugins:
-        agent._plugins = plugins
+        agent._plugins = [
+            plugin for plugin in plugins if not isinstance(plugin, ContextOffloader)
+        ]
 
     # Keep references to prevent GC from closing the MCP session and
     # to allow the orchestrator to set tokens on subsequent requests.

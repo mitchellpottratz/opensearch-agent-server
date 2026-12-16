@@ -19,7 +19,7 @@ import logging
 from unittest.mock import MagicMock, patch
 
 import pytest
-from strands import Skill
+from strands import Agent, Skill
 
 from agents.default_agent import (
     LoggingAgentSkills,
@@ -107,6 +107,36 @@ class TestCreateDefaultAgent:
         agent = create_default_agent("http://localhost:9200", skills=[])
 
         assert "agent_skills" not in agent._plugin_registry._plugins
+
+    @pytest.mark.parametrize(
+        "skills", [[], [Skill(name="fake-skill", description="d")]]
+    )
+    def test_per_thread_rebuild_registers_offloader_once(
+        self, skills: list[Skill]
+    ) -> None:
+        """Regression: the per-thread agent ag_ui_strands rebuilds must not get the
+        ``context_offloader`` registered twice (once forwarded, once re-applied)."""
+        from ag_ui_strands import StrandsAgent as AGUIStrandsAgent
+
+        from server.agent_orchestrator import _ContextManagedThreadAgents
+
+        template = create_default_agent("http://localhost:9200", skills=skills)
+        wrapper = AGUIStrandsAgent(agent=template, name="default")
+        wrapper._agents_by_thread = _ContextManagedThreadAgents(
+            wrapper._agents_by_thread
+        )
+
+        # Mirrors the wrapper's lazy per-thread construction in run().
+        wrapper._agents_by_thread["t1"] = Agent(
+            model=wrapper._model,
+            system_prompt=wrapper._system_prompt,
+            tools=wrapper._tools,
+            **wrapper._agent_kwargs,
+        )
+
+        plugins = wrapper._agents_by_thread["t1"]._plugin_registry._plugins
+        assert "context_offloader" in plugins
+        assert ("agent_skills" in plugins) == bool(skills)
 
     @pytest.mark.parametrize("expected_name", EXPECTED_REPO_SKILLS)
     def test_real_skill_registered_in_plugin(self, expected_name: str) -> None:
